@@ -1,178 +1,107 @@
 # WatchTower
 
-This challenge is designed to test your understanding of observability, one of the most critical and often overlooked areas of DevOps engineering.
+WatchTower is a local observability stack for Reyla Logistics. It monitors the
+order, tracking, and notification services with Prometheus and Grafana. The
+entire stack runs using Docker Compose.
 
----
+## Architecture
 
-## 1. Business Context
+![WatchTower architecture showing Prometheus scraping the services and Blackbox Exporter, evaluating alert rules, and serving Grafana queries](architecture.png)
 
-**Client:** Reyla Logistics
-**Industry:** Last-mile delivery operations
+The application containers write to stdout and stderr, which Docker captures
+with the `json-file` logging driver.
 
-### The Problem
+## Start the stack
 
-Reyla runs three backend services: an order service, a tracking service, and a notification service. Over the past month, each of them has gone down at least once. In every case, Reyla found out from an angry customer, not from their own team.
-
-They have no dashboards, no alerting, and their logs are scattered across three separate terminal windows that someone has to be watching to catch errors.
-
-### Your Role
-
-You are joining as their DevOps engineer. The services are already written. Your job is to **wire up a full observability stack**, covering metrics collection, dashboards, and alerting, so the team can see what is happening inside their system at any time and get notified before customers do.
-
----
-
-## 2. The System
-
-Three small services are provided in the [`app/`](./app/) directory:
-
-| Service                | Port | What it does                        |
-| ---------------------- | ---- | ----------------------------------- |
-| `order-service`        | 3001 | Creates and lists orders            |
-| `tracking-service`     | 3002 | Updates and returns delivery status |
-| `notification-service` | 3003 | Logs notification events            |
-
-Each service has a `/health` endpoint and a `/metrics` endpoint that exposes [Prometheus-compatible metrics](https://prometheus.io/docs/instrumenting/exposition_formats/).
-
-Run all three locally:
+From `WatchTower/app`, create `.env` from `.env.example` if you do not already
+have one. Keep `.env` local and commit only `.env.example`.
 
 ```bash
-docker compose up --build
+cp .env.example .env
+docker compose up --build -d
+docker compose ps
 ```
 
-Do not change the business logic of any service. You may add environment variable support or adjust how metrics are exposed if needed.
+With the example ports, verify the stack:
 
----
+- Open [Prometheus Targets](http://localhost:9090/targets). The
+  `watchtower-service` job should show three targets **UP**.
+- In Prometheus, query `probe_success{job="watchtower-health"}`. A value of `1`
+  means the corresponding `/health` endpoint returned HTTP 200.
+- Open [Grafana](http://localhost:3000) and select **Dashboards** and click on **Watch Tower**.
+  Grafana provisions the dashboard from the JSON file at startup.
 
-## 3. The Assignment
+## Dashboard walkthrough
 
-### Part 1 - Unified Local Environment
+![Watch Tower dashboard with request rate, 5xx response rate, and service health panels](dashboard.png)
 
-**Deliverable:** A `docker-compose.yml` that runs the entire stack together.
+- **HTTP request rate** shows requests per second for each service over a
+  five-minute window. It excludes `/metrics` and `/health` so monitoring
+  requests do not inflate application traffic.
+- **HTTP 5xx responses per second** shows server errors for each service.
+  The captured run had no recorded 5xx responses.
+- **Current service health** shows the latest `/health` probe result for each
+  service. The screenshot shows all three services healthy.
 
-Requirements:
+## Alert testing
 
-- All three app services must start with `docker compose up`.
-- Each service must have its port mapped to the host for local testing.
-- Services must be on a shared Docker network so they can communicate by service name.
-- All configuration (ports, service names) must be passed via environment variables from an `.env` file. Include a `.env.example` with placeholder values.
+Prometheus loads the rules from `app/prometheus/alerts.yml`. Run the commands
+below from `WatchTower/app`.
 
----
+| Alert | Condition | Test and result |
+| --- | --- | --- |
+| `ServiceDown` | A `/health` probe fails for one minute. Severity is `critical`. | Stopped `order-service`, observed the alert firing in Prometheus, then started the service and confirmed the alert cleared. |
+| `HighErrorRate` | More than 5% of requests return HTTP 5xx over five minutes. Severity is `warning`. | Ran the `promtool` rule test. Simulated traffic at 10% triggered the alert, and traffic at 2% stayed below the threshold. The test returned `SUCCESS`. |
+| `ServiceNotScraping` | Prometheus cannot scrape a configured service for two minutes. Severity is `warning`. | Stopped `tracking-service` and observed the alert firing after two minutes. `ServiceDown` also fired because `/health` became unreachable. |
 
-### Part 2 - Metrics Collection
+**ServiceDown firing for the order service**
 
-**Deliverable:** Prometheus added to the `docker-compose.yml` and configured to scrape all three services.
+![Prometheus showing the critical ServiceDown alert firing for the order service](service-down.png)
 
-Requirements:
+**ServiceNotScraping firing for the tracking service**
 
-- Add a **Prometheus** container to your Compose file.
-- Write a `prometheus.yml` configuration file that scrapes the `/metrics` endpoint of each service every 15 seconds.
-- Prometheus UI must be accessible at `http://localhost:9090`.
-- Verify it works: the Prometheus "Targets" page (`/targets`) must show all three services as **UP**.
+![Prometheus showing the ServiceNotScraping warning firing for the tracking service](service-not-scraping.png)
 
----
+Reproduce the error-rate test without changing the application:
 
-### Part 3 - Dashboards
+```bash
+docker compose exec prometheus promtool test rules /etc/prometheus/alerts.test.yml
+```
 
-**Deliverable:** Grafana added to the Compose stack with a pre-built dashboard.
+```text
+Processing test file: /etc/prometheus/alerts.test.yml
+  SUCCESS
+```
 
-Requirements:
+## Structured logs
 
-- Add a **Grafana** container to your Compose file. It must use Prometheus as its data source.
-- Grafana must be accessible at `http://localhost:3000`.
-- Create a dashboard (exported as JSON in `grafana/dashboards/`) that displays **at minimum**:
-  - HTTP request rate for each service
-  - Error rate (5xx responses) for each service
-  - Current health status of each service
-- The dashboard must load automatically when Grafana starts, with no manual import steps. Use [Grafana provisioning](https://grafana.com/docs/grafana/latest/administration/provisioning/) to achieve this.
+Docker Compose uses the `json-file` driver for the three application services.
+The driver captures stdout and stderr and rotates the log files.
 
----
+### Follow all three services
 
-### Part 4 - Alerting
+```bash
+docker compose logs --follow --tail 20 order-service tracking-service notification-service
+```
 
-**Deliverable:** Alert rules defined in a `prometheus/alerts.yml` file.
+Excerpt from the local run:
 
-Write alerting rules for the following conditions:
+```text
+notification-service-1  | {"level":"info","service":"notification-service","msg":"Listening on port 3003"}
+order-service-1         | {"level":"info","service":"order-service","msg":"Listening on port 3001"}
+tracking-service-1      | {"level":"info","service":"tracking-service","msg":"Listening on port 3002"}
+notification-service-1  | {"level":"info","service":"notification-service","event":"notification_sent","recipient":"watchtower-demo@example.invalid","message":"Local metrics test"}
+```
 
-| Alert Name           | Condition                                                                  | Severity |
-| -------------------- | -------------------------------------------------------------------------- | -------- |
-| `ServiceDown`        | Any service's `/health` returns non-200 for more than 1 minute             | critical |
-| `HighErrorRate`      | More than 5% of requests result in 5xx errors over a 5-minute window       | warning  |
-| `ServiceNotScraping` | Prometheus has not received metrics from a service for more than 2 minutes | warning  |
+### Filter one service for errors
 
-Requirements:
+With `jq` installed, run:
 
-- Rules must be loaded into Prometheus via the `prometheus.yml` config.
-- Each rule must include a human-readable `summary` and `description` annotation.
-- Document in your README how you tested that each alert fires correctly.
+```bash
+docker compose logs --no-color --no-log-prefix order-service |
+  jq -Rc 'fromjson? | select(.level == "error")'
+```
 
----
-
-### Part 5 - Structured Logging
-
-**Deliverable:** Documentation in your README.
-
-Each service already logs to stdout. Your task:
-
-- Configure the Docker Compose log driver to write logs in JSON format.
-- Show a command a developer can run to:
-  1. View live logs from all services at once.
-  2. Filter logs to show only errors from a specific service.
-- Document both commands in your README with example output.
-
----
-
-## 4. Bonus (Optional)
-
-Pick **one** if you want to go further:
-
-- **Alertmanager:** Route `critical` alerts to a webhook or email using [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/).
-- **Loki:** Add [Grafana Loki](https://grafana.com/oss/loki/) to the stack for log aggregation and build a Logs panel in your dashboard.
-- **Uptime graph:** Add a panel to your Grafana dashboard that visualises service uptime percentage over the past 24 hours.
-
-Describe what you added and why in your README.
-
----
-
-## 5. Documentation Requirements
-
-Your final `README.md` must replace these instructions and cover:
-
-1. **Architecture diagram** - show the full observability stack (services → Prometheus → Grafana → alerts).
-2. **Setup instructions** - how to start the stack and verify everything is working.
-3. **Dashboard walkthrough** - a screenshot and short description of each panel.
-4. **Alert testing** - how you confirmed each alert fires correctly.
-5. **Log commands** - the two log commands from Part 5 with example output.
-
----
-
-## 6. Submission Instructions
-
-1. **Fork** this repository.
-2. Complete all five parts in your fork.
-3. Replace this README with your own documentation as outlined above.
-4. Submit your repo link via the [online form](https://forms.cloud.microsoft/e/f3FF83LVz3).
-
----
-
-## ⚠️ Pre-Submission Checklist
-
-### Stack
-
-- [ ] `docker compose up --build` starts all services, Prometheus, and Grafana with no errors.
-- [ ] A `.env.example` file is committed; the real `.env` is not.
-- [ ] Prometheus `/targets` shows all three services as **UP**.
-- [ ] Grafana dashboard loads automatically without manual import.
-
-### Alerts
-
-- [ ] All three alert rules are present in `prometheus/alerts.yml`.
-- [ ] Each rule has a `summary` and `description` annotation.
-- [ ] README explains how you tested each alert.
-
-### Documentation
-
-- [ ] Architecture diagram is included.
-- [ ] Both log commands are documented with example output.
-- [ ] This README has been replaced with your own documentation.
-- [ ] Commit history shows progress over time (not a single upload commit).
-- [ ] GitHub repository is set to **Public**.
+In the local run, this command returned to the prompt with no output. There
+were no `order-service` JSON log entries marked `"level":"error"` in the
+captured logs. Check the Grafana 5xx panel for HTTP server error rates.

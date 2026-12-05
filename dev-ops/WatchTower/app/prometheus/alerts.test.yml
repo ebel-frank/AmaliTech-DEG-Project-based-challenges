@@ -1,0 +1,31 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: HighErrorRate fires at 10 percent and stays inactive at 2 percent
+    interval: 15s
+    input_series:
+      # Each scrape interval adds 90 successes and 10 failures for orders.
+      - series: 'http_requests_total{job="watchtower-service",instance="order-service:3001",route="/orders",status="200"}'
+        values: '0+90x20'
+      - series: 'http_requests_total{job="watchtower-service",instance="order-service:3001",route="/orders",status="500"}'
+        values: '0+10x20'
+
+      # Each scrape interval adds 98 successes and 2 failures for tracking.
+      - series: 'http_requests_total{job="watchtower-service",instance="tracking-service:3002",route="/track/demo",status="200"}'
+        values: '0+98x20'
+      - series: 'http_requests_total{job="watchtower-service",instance="tracking-service:3002",route="/track/demo",status="500"}'
+        values: '0+2x20'
+
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              instance: order-service:3001
+              severity: warning
+            exp_annotations:
+              summary: "High HTTP error rate for order-service:3001"
+              description: "More than 5% of application requests to order-service:3001 returned HTTP 5xx over the last five minutes."
