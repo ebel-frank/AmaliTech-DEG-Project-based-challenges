@@ -2,20 +2,68 @@ services:
   order-service:
     build: ./order-service
     ports:
-      - "3001:3001"
+      - "${ORDER_PORT}:${ORDER_PORT}"
     environment:
-      - PORT=3001
+      - "PORT=${ORDER_PORT}"
+    networks:
+      default:
+        aliases:
+          - "${ORDER_SERVICE_NAME}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   tracking-service:
     build: ./tracking-service
     ports:
-      - "3002:3002"
+      - "${TRACKING_PORT}:${TRACKING_PORT}"
     environment:
-      - PORT=3002
+      - "PORT=${TRACKING_PORT}"
+    networks:
+      default:
+        aliases:
+          - "${TRACKING_SERVICE_NAME}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   notification-service:
     build: ./notification-service
     ports:
-      - "3003:3003"
+      - "${NOTIFICATION_PORT}:${NOTIFICATION_PORT}"
     environment:
-      - PORT=3003
+      - "PORT=${NOTIFICATION_PORT}"
+    networks:
+      default:
+        aliases:
+          - "${NOTIFICATION_SERVICE_NAME}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: prom/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+
+  grafana:
+    image: grafana/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter
+    volumes:
+      - ./prometheus/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+  

@@ -1,0 +1,36 @@
+groups:
+  - name: watchtower-alerts
+    rules:
+      - alert: ServiceDown
+        expr: probe_success{job="watchtower-health"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Health check failed for {{ $labels.instance }}"
+          description: "{{ $labels.instance }} has failed its HTTP 200 health check for at least one minute."
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by (instance) (
+              rate(http_requests_total{job="watchtower-service", route!~"/metrics|/health", status=~"5.."}[5m])
+            )
+            /
+            sum by (instance) (
+              rate(http_requests_total{job="watchtower-service", route!~"/metrics|/health"}[5m])
+            )
+          ) > 0.05
+        labels:
+          severity: warning
+        annotations:
+          summary: "High HTTP error rate for {{ $labels.instance }}"
+          description: "More than 5% of application requests to {{ $labels.instance }} returned HTTP 5xx over the last five minutes."
+      - alert: ServiceNotScraping
+        expr: up{job="watchtower-service"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Metrics scrape failed for {{ $labels.instance }}"
+          description: "Prometheus has been unable to scrape /metrics from {{ $labels.instance }} for at least two minutes."
