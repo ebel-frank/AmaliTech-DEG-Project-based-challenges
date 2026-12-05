@@ -20,6 +20,7 @@ scrape_configs:
           - http://order-service:3001/health
           - http://tracking-service:3002/health
           - http://notification-service:3003/health
+    # Forward URLs to Blackbox
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

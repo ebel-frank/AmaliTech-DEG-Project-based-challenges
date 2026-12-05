@@ -10,6 +10,7 @@ groups:
           summary: "Health check failed for {{ $labels.instance }}"
           description: "{{ $labels.instance }} has failed its HTTP 200 health check for at least one minute."
 
+      # Exclude health and scrapes
       - alert: HighErrorRate
         expr: |
           (

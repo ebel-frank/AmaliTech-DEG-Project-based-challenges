@@ -60,8 +60,10 @@ services:
       - "127.0.0.1:${GRAFANA_PORT}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      # Mount exported dashboards read-only
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
 
+  # Probe service health endpoints
   blackbox-exporter:
     image: prom/blackbox-exporter
     volumes:
